@@ -1,0 +1,3 @@
+<resources>
+    <string name="privacy_policy">Click Battery Tester reads battery and device information on your phone. Runtime logs and any manually entered capacity readings stay on the device. The app has no account, advertising, analytics or app-operated data upload.\n\nYou choose where Android saves exported CSV and PDF files. A destination you select may sync them under its own policy. The Click eCommerce link opens your browser.\n\nClear the app data to remove local records. Delete exported files separately. For privacy enquiries, contact Click eCommerce through www.clickecommerce.com.au.</string>
+</resources>

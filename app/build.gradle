@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'au.com.clickecommerce.batterytester'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'au.com.clickecommerce.batterytester'
+        minSdk 26
+        targetSdk 36
+        versionCode 5
+        versionName '1.4'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
