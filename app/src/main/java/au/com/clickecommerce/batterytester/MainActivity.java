@@ -14,6 +14,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.URLSpan;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.InputDevice;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -34,6 +42,7 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private static final int EXPORT_LOG = 10;
     private static final int EXPORT_PDF = 11;
+    private static final int EXPORT_CHARGING_PDF = 12;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Trend trend = new Trend();
     private final Runnable poll = new Runnable() {
@@ -43,13 +52,21 @@ public final class MainActivity extends Activity {
         }
     };
     private TextView percent, status, health, runtime, saved;
+    private TextView chargingStatus;
+    private Button sessionReports;
+    private ChargingHistory chargingHistory;
+    private ChargingDiagnostics diagnostics;
+    private long nextSessionSave;
+    private String selectedChargingReport;
     private ProgressBar level;
+    private ScrollView scroll;
     private final android.graphics.drawable.GradientDrawable chargeOutline = new android.graphics.drawable.GradientDrawable();
     private final android.graphics.drawable.GradientDrawable chargeFill = new android.graphics.drawable.GradientDrawable();
     private final android.graphics.drawable.ClipDrawable chargeLevel = new android.graphics.drawable.ClipDrawable(
             chargeFill, android.view.Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL);
     private Button start, stop, certificate;
     private RuntimeChart chart;
+    private PowerChart powerChart;
     private Capacity capacity;
     private long nextHealthCheck;
     private File selectedLog;
@@ -57,7 +74,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        chargingHistory = new ChargingHistory(this);
+        diagnostics = chargingHistory.restore();
         if (state != null) {
+            selectedChargingReport = state.getString("chargingReport");
             String logName = state.getString("log");
             if (logName != null) selectedLog = new File(RuntimeService.logFolder(this), logName);
             String date = state.getString("certificateDate");
@@ -66,12 +86,16 @@ public final class MainActivity extends Activity {
                         state.getString("unit"), state.getString("source"), ZonedDateTime.parse(date));
             }
         }
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.setBackgroundColor(0xfff4f7fc);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(20), dp(20), dp(16));
+        int side = getResources().getConfiguration().isScreenRound()
+                ? Math.round(getResources().getConfiguration().screenWidthDp * 0.18f) : 16;
+        page.setPadding(dp(side), dp(36), dp(side), dp(36));
         scroll.addView(page);
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
             view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
@@ -80,15 +104,9 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
 
-        label(page, "Click Battery Tester", 25, true);
-        try {
-            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            label(page, "Version " + version, 13, false);
-        } catch (PackageManager.NameNotFoundException ignored) {
-            // The installed package always supplies the version in release builds.
-        }
+        label(page, "Click Battery Monitor", 17, true);
         LinearLayout live = card(page);
-        percent = label(live, "", 44, true);
+        percent = label(live, "", 36, true);
         chargeOutline.setCornerRadius(dp(14));
         chargeOutline.setColor(Color.WHITE);
         chargeFill.setCornerRadius(dp(11));
@@ -97,47 +115,65 @@ public final class MainActivity extends Activity {
         int inset = dp(3);
         meter.setLayerInset(1, inset, inset, inset, inset);
         percent.setBackground(meter);
-        percent.setPadding(dp(14), dp(5), dp(14), dp(5));
+        percent.setPadding(dp(4), dp(4), dp(4), dp(4));
         level = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         level.setMax(100);
         level.setProgressTintList(ColorStateList.valueOf(Certificate.BLUE));
         live.addView(level, new LinearLayout.LayoutParams(-1, dp(12)));
-        status = label(live, "", 16, false);
-        status.setPadding(0, dp(10), 0, 0);
+        chargingStatus = label(live, "", 17, true);
+        chargingStatus.setPadding(0, dp(10), 0, 0);
+        status = label(live, "", 14, false);
+
+        LinearLayout powerCard = card(page);
+        label(powerCard, "Charge rate over time", 16, true);
+        powerChart = new PowerChart(this);
+        powerCard.addView(powerChart, new LinearLayout.LayoutParams(-1, dp(140)));
+        label(powerCard, "Blue: instant · Teal: 30-second average\nDashed: session peak · − Battery draw", 12, false);
+        sessionReports = button(powerCard, "Charging sessions", this::openChargingReports);
 
         LinearLayout healthCard = card(page);
-        label(healthCard, "Battery health", 19, true);
-        health = label(healthCard, "", 15, false);
-        button(healthCard, "Enter capacity readings", this::editCapacity);
-        certificate = button(healthCard, "Save certificate PDF", this::prepareCertificate);
+        label(healthCard, "Battery health", 16, true);
+        health = label(healthCard, "", 13, false);
+        button(healthCard, "Enter capacities", this::editCapacity);
+        certificate = button(healthCard, "Save PDF", this::prepareCertificate);
 
         LinearLayout testCard = card(page);
-        label(testCard, "Unplugged runtime test", 19, true);
-        runtime = label(testCard, "", 15, false);
+        label(testCard, "Unplugged runtime test", 16, true);
+        runtime = label(testCard, "", 13, false);
         chart = new RuntimeChart(this);
-        testCard.addView(chart, new LinearLayout.LayoutParams(-1, dp(205)));
+        testCard.addView(chart, new LinearLayout.LayoutParams(-1, dp(125)));
         saved = label(testCard, "", 13, false);
         saved.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
         testCard.addView(controls);
-        start = button(controls, "Start runtime test", this::startTest);
+        start = button(controls, "Start test", this::startTest);
         stop = button(controls, "Stop test", () -> {
             startService(new Intent(this, RuntimeService.class).setAction(RuntimeService.STOP));
             handler.postDelayed(this::refresh, 150);
         });
-        button(testCard, "Open runtime logs", this::openLogs);
+        button(testCard, "Export CSV", this::openLogs);
         button(page, "Privacy policy", () -> new AlertDialog.Builder(this)
                 .setTitle("Privacy policy")
                 .setMessage(R.string.privacy_policy)
                 .setPositiveButton("Close", null)
                 .show());
-        button(page, "Powered by Click eCommerce", () -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.clickecommerce.com.au")));
-            } catch (android.content.ActivityNotFoundException error) {
-                toast("No browser is available.");
+        TextView website = label(page, "", 14, false);
+        website.setMinHeight(dp(48));
+        website.setLinkTextColor(Certificate.BLUE);
+        SpannableString websiteLink = new SpannableString("Click eCommerce");
+        websiteLink.setSpan(new URLSpan("https://www.clickecommerce.com.au") {
+            @Override public void onClick(View widget) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getURL())));
+                } catch (android.content.ActivityNotFoundException error) {
+                    toast("No browser is available.");
+                }
             }
-        });
+        }, 0, websiteLink.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        website.setText(websiteLink);
+        website.setMovementMethod(LinkMovementMethod.getInstance());
+        label(page, "Version " + BuildConfig.VERSION_NAME, 12, false);
     }
 
     @Override protected void onStart() {
@@ -148,12 +184,26 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         handler.removeCallbacksAndMessages(null);
+        diagnostics.resetWindow();
+        if (diagnostics.active != null) diagnostics.active.breakSampling();
+        chargingHistory.save(diagnostics);
         super.onStop();
     }
 
     private void refresh() {
         Battery.Reading reading = Battery.read(this);
         Battery.Mode mode = reading.mode();
+        ChargingSession previousSession = diagnostics.active;
+        long previousDisconnect = diagnostics.disconnectedAt;
+        ChargingDiagnostics.Result diagnostic = diagnostics.record(reading.sample());
+        if (diagnostics.active != previousSession || diagnostics.disconnectedAt != previousDisconnect
+                || reading.elapsed() >= nextSessionSave) {
+            if (diagnostics.active != null || previousSession != null) chargingHistory.save(diagnostics);
+            nextSessionSave = reading.elapsed() + 15_000;
+        }
+        chargingStatus.setText(diagnostic.label());
+        chargingStatus.setTextColor(diagnostic.speed() == null ? Certificate.INK : diagnostic.speed().color);
+        sessionReports.setEnabled(diagnostics.active != null || !diagnostics.completed.isEmpty());
         percent.setText(mode == Battery.Mode.MISSING ? "Battery unavailable" : reading.percent() + "%");
         int accent = switch (mode) {
             case CHARGING, FULL -> 0xff19734a;
@@ -171,13 +221,10 @@ public final class MainActivity extends Activity {
         chargeLevel.setLevel(reading.percent() * 100);
         level.setProgressTintList(ColorStateList.valueOf(accent));
         level.setProgress(reading.percent());
-        String power = switch (mode) {
-            case CHARGING -> "⚡ Plugged in · Charging";
-            case FULL -> "✓ Plugged in · Fully charged";
-            case PAUSED -> "Ⅱ Plugged in · Charging paused";
-            case UNPLUGGED -> "⊘ Disconnected · On battery";
-            default -> mode.label;
-        };
+        String power = reading.source() == null ? "Connection unavailable" : reading.source().label;
+        if (Double.isFinite(reading.temperature())) {
+            power += "\nBattery temperature: " + ChargingReport.value(reading.temperature(), "°C");
+        }
         if (mode == Battery.Mode.CHARGING || mode == Battery.Mode.UNPLUGGED) {
             boolean charging = mode == Battery.Mode.CHARGING;
             Trend.Estimate observed = trend.update(charging, new Trend.Point(reading.elapsed(), reading.percent()));
@@ -185,8 +232,8 @@ public final class MainActivity extends Activity {
             double currentRate = charging && observed == null && deviceMinutes < 0
                     ? estimateRateFromBatteryCurrent(reading.percent()) : 0;
             if (observed == null && deviceMinutes < 0 && currentRate <= 0) {
-                power += charging ? "\nWaiting for the battery level to rise to estimate the rate and full-charge time."
-                        : "\nEstimating discharge rate and remaining battery time.";
+                power += charging ? "\nWaiting for charge trend."
+                        : "\nWaiting for discharge trend.";
             } else {
                 long minutes = deviceMinutes > 0 ? deviceMinutes : observed != null ? observed.minutes()
                         : (long) Math.ceil(60.0 * (100 - reading.percent()) / currentRate);
@@ -207,10 +254,29 @@ public final class MainActivity extends Activity {
             power += Double.isNaN(reading.sourceWatts())
                     ? "\nCharger limit unavailable"
                     : String.format(java.util.Locale.getDefault(), "\nReported charger limit: %.1f W", reading.sourceWatts());
-            if (!Double.isNaN(reading.batteryWatts())) {
-                power += String.format(java.util.Locale.getDefault(), "\nPower into battery: %.1f W", reading.batteryWatts());
-            }
         }
+        double watts = reading.batteryWatts();
+        if (Double.isNaN(watts)) {
+            power += "\nInstant net battery power: unavailable";
+        } else if (watts > 0) {
+            power += String.format(Locale.getDefault(), "\nInstant net battery power: +%.2f W", watts);
+        } else if (watts < 0) {
+            power += String.format(Locale.getDefault(), "\nInstant net battery power: %.2f W (draw)", watts);
+        } else {
+            power += "\nInstant net battery power: 0 W";
+        }
+        if (mode == Battery.Mode.CHARGING || mode == Battery.Mode.FULL || mode == Battery.Mode.PAUSED) {
+            power += "\n30-second average: " + ChargingReport.value(diagnostic.rolling(), "W");
+            if (diagnostics.active != null) {
+                power += "\nSession average: " + ChargingReport.value(diagnostics.active.average(), "W")
+                        + "\nSession peak: " + ChargingReport.value(diagnostics.active.peak, "W");
+            }
+            power += "\nCharger input and total device consumption unavailable";
+        }
+        if (!diagnostic.hint().isEmpty()) power += "\n" + diagnostic.hint();
+        powerChart.record(reading, diagnostic.rolling(),
+                reading.source() == ChargingDiagnostics.Source.NONE || diagnostics.active == null
+                        ? Double.NaN : diagnostics.active.peak);
         status.setText(power);
         runtime.setText(RuntimeService.message);
         saved.setText(RuntimeService.saved);
@@ -241,7 +307,7 @@ public final class MainActivity extends Activity {
     }
 
     private long batteryChargeMinutes() {
-        if (Build.VERSION.SDK_INT < 28) return -1;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return -1;
         var manager = getSystemService(android.os.BatteryManager.class);
         if (manager == null) return -1;
         long millis = manager.computeChargeTimeRemaining();
@@ -272,13 +338,15 @@ public final class MainActivity extends Activity {
         var prefs = getSharedPreferences("capacity", MODE_PRIVATE);
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
-        fields.setPadding(dp(22), 0, dp(22), dp(8));
-        EditText design = capacityField(fields, "Original design capacity (mAh)", prefs.getFloat("design", 0));
-        EditText full = capacityField(fields, "Measured full charge capacity (mAh)", prefs.getFloat("full", 0));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Battery capacity readings")
-                .setMessage("Enter matching capacity readings from a reliable source. The certificate labels manually entered values.")
-                .setView(fields).setNegativeButton("Cancel", null)
-                .setNeutralButton("Clear saved readings", (d, which) -> {
+        fields.setPadding(dp(12), 0, dp(12), dp(8));
+        EditText design = capacityField(fields, "Design (mAh)", prefs.getFloat("design", 0));
+        EditText full = capacityField(fields, "Full charge (mAh)", prefs.getFloat("full", 0));
+        ScrollView form = new ScrollView(this);
+        form.addView(fields);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Battery capacity")
+                .setMessage("Use known values. The PDF labels manual readings.")
+                .setView(form).setNegativeButton("Cancel", null)
+                .setNeutralButton("Clear", (d, which) -> {
                     prefs.edit().clear().apply();
                     refreshCapacity();
                 }).setPositiveButton("Save", null).show();
@@ -338,18 +406,87 @@ public final class MainActivity extends Activity {
         createDocument(EXPORT_PDF, "application/pdf", "Click eCommerce Battery Health Certificate.pdf");
     }
 
+    private void openChargingReports() {
+        var sessions = new java.util.ArrayList<>(diagnostics.completed);
+        if (diagnostics.active != null) sessions.add(0, diagnostics.active);
+        String[] entries = new String[sessions.size()];
+        for (int i = 0; i < entries.length; i++) {
+            ChargingSession session = sessions.get(i);
+            entries[i] = (session == diagnostics.active ? "Current · " : "") + session.source.label
+                    + " · " + ChargingReport.date(session.startTime) + "\n"
+                    + session.startPercent + "% → " + session.endPercent + "% · Average "
+                    + ChargingReport.value(session.average(), "W") + " · Peak "
+                    + ChargingReport.value(session.peak, "W");
+        }
+        new AlertDialog.Builder(this).setTitle("Charging sessions · save PDF")
+                .setItems(entries, (dialog, index) -> prepareChargingReport(sessions.get(index)))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void prepareChargingReport(ChargingSession session) {
+        try {
+            selectedChargingReport = ChargingHistory.encode(session).toString();
+            String timestamp = java.time.Instant.ofEpochMilli(session.startTime)
+                    .atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss"));
+            createDocument(EXPORT_CHARGING_PDF, "application/pdf", "Charging session " + timestamp + ".pdf");
+        } catch (org.json.JSONException error) {
+            toast("Could not prepare the charging report.");
+        }
+    }
+
+    private void saveChargingReport(Uri destination) throws IOException {
+        try {
+            var snapshot = ChargingHistory.decode(new org.json.JSONObject(selectedChargingReport));
+            ChargingReport.save(this, destination, snapshot);
+        } catch (org.json.JSONException | IllegalArgumentException error) {
+            throw new IOException("Could not read the charging session.", error);
+        }
+    }
+
     private void createDocument(int request, String mime, String name) {
         try {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(mime).putExtra(Intent.EXTRA_TITLE, name), request);
         } catch (android.content.ActivityNotFoundException error) {
-            toast("No file picker is available.");
+            saveWatchExport(request, name);
         }
+    }
+
+    private void saveWatchExport(int request, String name) {
+        File folder = getExternalFilesDir("exports");
+        if (folder == null) {
+            toast("Watch export storage is unavailable.");
+            return;
+        }
+        File destination = new File(folder, name);
+        try {
+            if (request == EXPORT_PDF && selectedCapacity != null) {
+                Certificate.save(this, Uri.fromFile(destination), selectedCapacity);
+            } else if (request == EXPORT_CHARGING_PDF && selectedChargingReport != null) {
+                saveChargingReport(Uri.fromFile(destination));
+            } else if (request == EXPORT_LOG && selectedLog != null) {
+                java.nio.file.Files.copy(selectedLog.toPath(), destination.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            toast("Saved to watch exports. Retrieve with ADB.");
+        } catch (IOException | SecurityException error) {
+            toast("Could not save the file. " + error.getLocalizedMessage());
+        }
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_SCROLL
+                && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+            scroll.scrollBy(0, Math.round(-event.getAxisValue(MotionEvent.AXIS_SCROLL) * dp(40)));
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         if (selectedLog != null) state.putString("log", selectedLog.getName());
+        if (selectedChargingReport != null) state.putString("chargingReport", selectedChargingReport);
         if (selectedCapacity != null) {
             state.putDouble("design", selectedCapacity.design());
             state.putDouble("full", selectedCapacity.full());
@@ -367,6 +504,9 @@ public final class MainActivity extends Activity {
             if (request == EXPORT_PDF && selectedCapacity != null) {
                 Certificate.save(this, destination, selectedCapacity);
                 toast("Battery health certificate saved.");
+            } else if (request == EXPORT_CHARGING_PDF && selectedChargingReport != null) {
+                saveChargingReport(destination);
+                toast("Charging session report saved.");
             } else if (request == EXPORT_LOG && selectedLog != null) {
                 try (var output = getContentResolver().openOutputStream(destination, "wt")) {
                     if (output == null) throw new IOException("Could not open the selected file.");
@@ -382,13 +522,13 @@ public final class MainActivity extends Activity {
     private LinearLayout card(LinearLayout parent) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(15), dp(12), dp(15), dp(12));
+        panel.setPadding(dp(6), dp(8), dp(6), dp(8));
         var background = new android.graphics.drawable.GradientDrawable();
         background.setColor(Color.WHITE);
         background.setCornerRadius(dp(14));
         panel.setBackground(background);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
-        layout.topMargin = dp(14);
+        layout.topMargin = dp(8);
         parent.addView(panel, layout);
         return panel;
     }
@@ -397,6 +537,7 @@ public final class MainActivity extends Activity {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextSize(size);
+        view.setGravity(Gravity.CENTER);
         view.setTextColor(Certificate.INK);
         if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
         parent.addView(view, new LinearLayout.LayoutParams(-1, -2));
@@ -407,6 +548,9 @@ public final class MainActivity extends Activity {
         Button view = new Button(this);
         view.setText(title);
         view.setAllCaps(false);
+        view.setMinHeight(dp(48));
+        view.setTextSize(12);
+        view.setPadding(dp(4), 0, dp(4), 0);
         view.setOnClickListener(v -> action.run());
         if (parent.getOrientation() == LinearLayout.HORIZONTAL) {
             parent.addView(view, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));

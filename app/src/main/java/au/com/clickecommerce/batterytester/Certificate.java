@@ -39,6 +39,7 @@ final class Certificate {
             }
             write(canvas, paint, 59, 289, 33, true, "Battery Health Certificate");
             write(canvas, paint, 59, 316, 12, false, "Click eCommerce Australia");
+            write(canvas, paint, 59, 359, 10, false, android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
             write(canvas, paint, 59, 340, 11, false,
                     data.source() + " • " + data.date().format(DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a XXX")));
             paint.setColor(Color.rgb(236, 244, 255));
@@ -55,7 +56,7 @@ final class Certificate {
             canvas.drawLine(59, 624, 536, 624, paint);
             write(canvas, paint, 60, 652, 11, false, "Battery health is full charge capacity divided by original design capacity.");
             write(canvas, paint, 60, 671, 11, false, "Actual unplugged runtime depends on how the device is used.");
-            write(canvas, paint, 60, 771, 10, true, "Click Battery Tester");
+            write(canvas, paint, 60, 771, 10, true, "Click Battery Monitor");
             write(canvas, paint, 376, 771, 10, false, "www.clickecommerce.com.au");
             pdf.finishPage(page);
             try (OutputStream output = context.getContentResolver().openOutputStream(destination, "wt")) {
