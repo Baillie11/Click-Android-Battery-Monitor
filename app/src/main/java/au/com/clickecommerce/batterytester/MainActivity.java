@@ -42,6 +42,7 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private static final int EXPORT_LOG = 10;
     private static final int EXPORT_PDF = 11;
+    private static final int EXPORT_CHARGING_PDF = 12;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Trend trend = new Trend();
     private final Runnable poll = new Runnable() {
@@ -51,6 +52,12 @@ public final class MainActivity extends Activity {
         }
     };
     private TextView percent, status, health, runtime, saved;
+    private TextView chargingStatus;
+    private Button sessionReports;
+    private ChargingHistory chargingHistory;
+    private ChargingDiagnostics diagnostics;
+    private long nextSessionSave;
+    private String selectedChargingReport;
     private ProgressBar level;
     private ScrollView scroll;
     private final android.graphics.drawable.GradientDrawable chargeOutline = new android.graphics.drawable.GradientDrawable();
@@ -67,7 +74,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        chargingHistory = new ChargingHistory(this);
+        diagnostics = chargingHistory.restore();
         if (state != null) {
+            selectedChargingReport = state.getString("chargingReport");
             String logName = state.getString("log");
             if (logName != null) selectedLog = new File(RuntimeService.logFolder(this), logName);
             String date = state.getString("certificateDate");
@@ -110,14 +120,16 @@ public final class MainActivity extends Activity {
         level.setMax(100);
         level.setProgressTintList(ColorStateList.valueOf(Certificate.BLUE));
         live.addView(level, new LinearLayout.LayoutParams(-1, dp(12)));
-        status = label(live, "", 13, false);
-        status.setPadding(0, dp(10), 0, 0);
+        chargingStatus = label(live, "", 17, true);
+        chargingStatus.setPadding(0, dp(10), 0, 0);
+        status = label(live, "", 14, false);
 
         LinearLayout powerCard = card(page);
         label(powerCard, "Charge rate over time", 16, true);
         powerChart = new PowerChart(this);
         powerCard.addView(powerChart, new LinearLayout.LayoutParams(-1, dp(140)));
-        label(powerCard, "+ Charging · − Battery draw", 12, false);
+        label(powerCard, "Blue: instant · Teal: 30-second average\nDashed: session peak · − Battery draw", 12, false);
+        sessionReports = button(powerCard, "Charging sessions", this::openChargingReports);
 
         LinearLayout healthCard = card(page);
         label(healthCard, "Battery health", 16, true);
@@ -172,12 +184,26 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         handler.removeCallbacksAndMessages(null);
+        diagnostics.resetWindow();
+        if (diagnostics.active != null) diagnostics.active.breakSampling();
+        chargingHistory.save(diagnostics);
         super.onStop();
     }
 
     private void refresh() {
         Battery.Reading reading = Battery.read(this);
         Battery.Mode mode = reading.mode();
+        ChargingSession previousSession = diagnostics.active;
+        long previousDisconnect = diagnostics.disconnectedAt;
+        ChargingDiagnostics.Result diagnostic = diagnostics.record(reading.sample());
+        if (diagnostics.active != previousSession || diagnostics.disconnectedAt != previousDisconnect
+                || reading.elapsed() >= nextSessionSave) {
+            if (diagnostics.active != null || previousSession != null) chargingHistory.save(diagnostics);
+            nextSessionSave = reading.elapsed() + 15_000;
+        }
+        chargingStatus.setText(diagnostic.label());
+        chargingStatus.setTextColor(diagnostic.speed() == null ? Certificate.INK : diagnostic.speed().color);
+        sessionReports.setEnabled(diagnostics.active != null || !diagnostics.completed.isEmpty());
         percent.setText(mode == Battery.Mode.MISSING ? "Battery unavailable" : reading.percent() + "%");
         int accent = switch (mode) {
             case CHARGING, FULL -> 0xff19734a;
@@ -195,13 +221,10 @@ public final class MainActivity extends Activity {
         chargeLevel.setLevel(reading.percent() * 100);
         level.setProgressTintList(ColorStateList.valueOf(accent));
         level.setProgress(reading.percent());
-        String power = switch (mode) {
-            case CHARGING -> "Charging";
-            case FULL -> "Fully charged";
-            case PAUSED -> "Charging paused";
-            case UNPLUGGED -> "On battery";
-            default -> mode.label;
-        };
+        String power = reading.source() == null ? "Connection unavailable" : reading.source().label;
+        if (Double.isFinite(reading.temperature())) {
+            power += "\nBattery temperature: " + ChargingReport.value(reading.temperature(), "°C");
+        }
         if (mode == Battery.Mode.CHARGING || mode == Battery.Mode.UNPLUGGED) {
             boolean charging = mode == Battery.Mode.CHARGING;
             Trend.Estimate observed = trend.update(charging, new Trend.Point(reading.elapsed(), reading.percent()));
@@ -234,18 +257,26 @@ public final class MainActivity extends Activity {
         }
         double watts = reading.batteryWatts();
         if (Double.isNaN(watts)) {
-            power += "\nBattery power unavailable";
+            power += "\nInstant net battery power: unavailable";
         } else if (watts > 0) {
-            power += String.format(Locale.getDefault(), "\nPower into battery: %.2f W", watts);
+            power += String.format(Locale.getDefault(), "\nInstant net battery power: +%.2f W", watts);
         } else if (watts < 0) {
-            power += String.format(Locale.getDefault(), "\nBattery draw: %.2f W", -watts);
+            power += String.format(Locale.getDefault(), "\nInstant net battery power: %.2f W (draw)", watts);
         } else {
-            power += "\nNet battery power: 0 W";
+            power += "\nInstant net battery power: 0 W";
         }
         if (mode == Battery.Mode.CHARGING || mode == Battery.Mode.FULL || mode == Battery.Mode.PAUSED) {
-            power += "\nTotal device usage unavailable on charger";
+            power += "\n30-second average: " + ChargingReport.value(diagnostic.rolling(), "W");
+            if (diagnostics.active != null) {
+                power += "\nSession average: " + ChargingReport.value(diagnostics.active.average(), "W")
+                        + "\nSession peak: " + ChargingReport.value(diagnostics.active.peak, "W");
+            }
+            power += "\nCharger input and total device consumption unavailable";
         }
-        powerChart.record(reading);
+        if (!diagnostic.hint().isEmpty()) power += "\n" + diagnostic.hint();
+        powerChart.record(reading, diagnostic.rolling(),
+                reading.source() == ChargingDiagnostics.Source.NONE || diagnostics.active == null
+                        ? Double.NaN : diagnostics.active.peak);
         status.setText(power);
         runtime.setText(RuntimeService.message);
         saved.setText(RuntimeService.saved);
@@ -276,6 +307,7 @@ public final class MainActivity extends Activity {
     }
 
     private long batteryChargeMinutes() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return -1;
         var manager = getSystemService(android.os.BatteryManager.class);
         if (manager == null) return -1;
         long millis = manager.computeChargeTimeRemaining();
@@ -374,6 +406,43 @@ public final class MainActivity extends Activity {
         createDocument(EXPORT_PDF, "application/pdf", "Click eCommerce Battery Health Certificate.pdf");
     }
 
+    private void openChargingReports() {
+        var sessions = new java.util.ArrayList<>(diagnostics.completed);
+        if (diagnostics.active != null) sessions.add(0, diagnostics.active);
+        String[] entries = new String[sessions.size()];
+        for (int i = 0; i < entries.length; i++) {
+            ChargingSession session = sessions.get(i);
+            entries[i] = (session == diagnostics.active ? "Current · " : "") + session.source.label
+                    + " · " + ChargingReport.date(session.startTime) + "\n"
+                    + session.startPercent + "% → " + session.endPercent + "% · Average "
+                    + ChargingReport.value(session.average(), "W") + " · Peak "
+                    + ChargingReport.value(session.peak, "W");
+        }
+        new AlertDialog.Builder(this).setTitle("Charging sessions · save PDF")
+                .setItems(entries, (dialog, index) -> prepareChargingReport(sessions.get(index)))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void prepareChargingReport(ChargingSession session) {
+        try {
+            selectedChargingReport = ChargingHistory.encode(session).toString();
+            String timestamp = java.time.Instant.ofEpochMilli(session.startTime)
+                    .atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss"));
+            createDocument(EXPORT_CHARGING_PDF, "application/pdf", "Charging session " + timestamp + ".pdf");
+        } catch (org.json.JSONException error) {
+            toast("Could not prepare the charging report.");
+        }
+    }
+
+    private void saveChargingReport(Uri destination) throws IOException {
+        try {
+            var snapshot = ChargingHistory.decode(new org.json.JSONObject(selectedChargingReport));
+            ChargingReport.save(this, destination, snapshot);
+        } catch (org.json.JSONException | IllegalArgumentException error) {
+            throw new IOException("Could not read the charging session.", error);
+        }
+    }
+
     private void createDocument(int request, String mime, String name) {
         try {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -393,6 +462,8 @@ public final class MainActivity extends Activity {
         try {
             if (request == EXPORT_PDF && selectedCapacity != null) {
                 Certificate.save(this, Uri.fromFile(destination), selectedCapacity);
+            } else if (request == EXPORT_CHARGING_PDF && selectedChargingReport != null) {
+                saveChargingReport(Uri.fromFile(destination));
             } else if (request == EXPORT_LOG && selectedLog != null) {
                 java.nio.file.Files.copy(selectedLog.toPath(), destination.toPath(),
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -415,6 +486,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         if (selectedLog != null) state.putString("log", selectedLog.getName());
+        if (selectedChargingReport != null) state.putString("chargingReport", selectedChargingReport);
         if (selectedCapacity != null) {
             state.putDouble("design", selectedCapacity.design());
             state.putDouble("full", selectedCapacity.full());
@@ -432,6 +504,9 @@ public final class MainActivity extends Activity {
             if (request == EXPORT_PDF && selectedCapacity != null) {
                 Certificate.save(this, destination, selectedCapacity);
                 toast("Battery health certificate saved.");
+            } else if (request == EXPORT_CHARGING_PDF && selectedChargingReport != null) {
+                saveChargingReport(destination);
+                toast("Charging session report saved.");
             } else if (request == EXPORT_LOG && selectedLog != null) {
                 try (var output = getContentResolver().openOutputStream(destination, "wt")) {
                     if (output == null) throw new IOException("Could not open the selected file.");

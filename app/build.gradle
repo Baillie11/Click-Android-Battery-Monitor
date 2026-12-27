@@ -8,6 +8,7 @@ android {
         targetSdk 36
         versionCode 1
         versionName '1.0'
+        testInstrumentationRunner 'au.com.clickecommerce.batterytester.ChargingIntegrationChecks'
     }
     flavorDimensions 'device'
     productFlavors {
@@ -20,6 +21,13 @@ android {
             versionCode 6
             versionName '1.5'
         }
+        classicPhone {
+            dimension 'device'
+            applicationId 'au.com.clickecommerce.batterytester'
+            minSdk 26
+            versionCode 7
+            versionName '1.6-dev'
+        }
     }
     buildFeatures {
         buildConfig true
@@ -30,3 +38,18 @@ android {
     }
 }
 
+def diagnosticsClasses = layout.buildDirectory.dir('diagnostics-checks')
+def compileDiagnosticsChecks = tasks.register('compileDiagnosticsChecks', JavaCompile) {
+    source fileTree('src/main/java') {
+        include '**/ChargingDiagnostics.java', '**/ChargingSession.java', '**/Trend.java'
+    }
+    source fileTree('src/diagnosticsCheck/java') { include '**/*.java' }
+    classpath = files()
+    destinationDirectory = diagnosticsClasses
+    options.release = 17
+}
+tasks.register('diagnosticsCheck', JavaExec) {
+    dependsOn compileDiagnosticsChecks
+    classpath = files(diagnosticsClasses)
+    mainClass = 'au.com.clickecommerce.batterytester.ChargingDiagnosticsChecks'
+}
