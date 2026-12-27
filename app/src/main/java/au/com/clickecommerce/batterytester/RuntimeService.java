@@ -58,7 +58,7 @@ public final class RuntimeService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 1,
                 new Intent(this, RuntimeService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.battery)
-                .setContentTitle("Click Battery Tester").setContentText("Recording unplugged runtime")
+                .setContentTitle("Click Battery Monitor").setContentText("Recording unplugged runtime")
                 .setOngoing(true).setContentIntent(open).addAction(
                         new Notification.Action.Builder(null, "Stop test", stop).build()).build());
 
@@ -170,3 +170,4 @@ public final class RuntimeService extends Service {
         super.onDestroy();
     }
 }
+

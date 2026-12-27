@@ -26,25 +26,25 @@ final class RuntimeChart extends View {
         canvas.scale(scale, scale);
         float width = getWidth() / scale;
         float height = getHeight() / scale;
-        float left = 39;
+        float left = 23;
         float top = 26;
         float right = width - 15;
         float bottom = height - 46;
-        paint.setTextSize(11);
+        paint.setTextSize(8);
         paint.setStrokeWidth(1);
         paint.setColor(Certificate.INK);
-        canvas.drawText("Battery (%)", 10, 15, paint);
+        canvas.drawText("Battery (%)", 2, 15, paint);
         for (int percent = 0; percent <= 100; percent += 25) {
             float y = bottom - (bottom - top) * percent / 100;
             paint.setColor(0xffe0e7ef);
             canvas.drawLine(left, y, right, y, paint);
             paint.setColor(Certificate.INK);
-            canvas.drawText(Integer.toString(percent), 10, y + 4, paint);
+            canvas.drawText(Integer.toString(percent), 2, y + 4, paint);
         }
         long range = points.isEmpty() ? 60_000 : Math.max(60_000, points.get(points.size() - 1).elapsed());
-        for (int division = 0; division <= 4; division++) {
-            String label = String.format(Locale.getDefault(), "%.1f", range / 240_000.0 * division);
-            float x = left + (right - left) * division / 4;
+        for (int division = 0; division <= 2; division++) {
+            String label = String.format(Locale.getDefault(), "%.1f", range / 120_000.0 * division);
+            float x = left + (right - left) * division / 2;
             canvas.drawText(label, x - paint.measureText(label) / 2, bottom + 16, paint);
         }
         String axis = "Elapsed time (minutes)";

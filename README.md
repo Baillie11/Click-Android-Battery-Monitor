@@ -1,18 +1,19 @@
-# Click Android Battery Monitor
+# Click Battery Monitor for Galaxy Watch
 
-A free Android app for tracking battery level, charging power on supported devices, and unplugged runtime. Export runtime logs to CSV or generate a PDF battery health report when capacity readings are available. Runtime logs and manually entered capacities are stored on the device.
+Standalone battery monitor for Galaxy Watch4 and newer Wear OS Galaxy Watch models, and for Android phones running Android 11 or later. Open the source in Android Studio with JDK 17 and Android SDK 36, or run `gradlew.bat assembleDebug lintWearDebug lintPhoneDebug` to build and check both APKs. The debug APKs are in `app/build/outputs/apk/wear/debug` and `app/build/outputs/apk/phone/debug`.
 
-## Download
+The live screen shows watts entering or leaving the battery when the device exposes current and voltage. While plugged in, the charger may power the device directly, so battery telemetry cannot give total device consumption. The charge-rate graph displays up to 15 minutes of foreground readings, with positive values for charging and negative values for battery draw.
 
-- [Download the signed v1.4 APK](https://github.com/Baillie11/Click-Android-Battery-Monitor/releases/download/v1.4/click-android-battery-monitor-1.4.apk)
-- [Release notes and installation details](https://github.com/Baillie11/Click-Android-Battery-Monitor/releases/tag/v1.4)
-- [Click eCommerce Free Tools](https://clickecommerce.com.au/free-tools/)
+## Install and test
 
-## Build from source
+Enable ADB debugging on the watch and [pair or connect over Wi-Fi](https://developer.android.com/training/wearables/get-started/creating#setup). Run this from the folder containing the signed APK.
 
-The app runs on Android 8.0 (API 26) or newer. To build it, install JDK 17 and Android SDK Platform 36. Open the repository in Android Studio or set `ANDROID_HOME` to your Android SDK path and run the Gradle wrapper.
+    adb install -r "click-battery-monitor-galaxy-watch-1.0.apk"
 
-- Windows: `gradlew.bat :app:assembleDebug`
-- macOS or Linux: `./gradlew :app:assembleDebug`
+Unplug the watch, then select **Start test**. Keep the tester open for continuous sampling. The app keeps the screen awake while it is visible and recording, which contributes to measured drain. Select **Stop test**, then **Export CSV** to choose a log.
 
-The debug APK is written to `app/build/outputs/apk/debug/`. Distribution builds use a separate signing key.
+Battery health and the PDF certificate require original design capacity and measured full-charge capacity. If the watch does not supply both, enter known values under **Enter capacities**. The certificate labels manual readings and includes the watch model. Charging power and ETA depend on the available telemetry and observed battery trend.
+
+If the watch has a file picker, choose a destination there. Otherwise, retrieve CSV and PDF exports from the connected watch with:
+
+    adb pull /sdcard/Android/data/au.com.clickecommerce.batterytester.wear/files/exports ./watch-exports

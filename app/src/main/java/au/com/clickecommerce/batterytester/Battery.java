@@ -49,13 +49,13 @@ final class Battery {
             if (maxCurrent > 0 && maxVoltage > 0) {
                 sourceWatts = maxCurrent * (double) maxVoltage / 1e12;
             }
-            BatteryManager manager = context.getSystemService(BatteryManager.class);
-            int batteryVoltage = status.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-            if (manager != null && batteryVoltage > 0 && mode == Mode.CHARGING) {
-                long current = manager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
-                if (current > 0 && current <= Integer.MAX_VALUE) {
-                    batteryWatts = current * (double) batteryVoltage / 1e9;
-                }
+        }
+        BatteryManager manager = context.getSystemService(BatteryManager.class);
+        int batteryVoltage = status.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
+        if (manager != null && batteryVoltage > 0) {
+            long current = manager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            if (current >= Integer.MIN_VALUE && current <= Integer.MAX_VALUE) {
+                batteryWatts = current * (double) batteryVoltage / 1e9;
             }
         }
         return new Reading(mode, percent, elapsed, time, sourceWatts, batteryWatts);

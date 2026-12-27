@@ -3,14 +3,30 @@ android {
     namespace 'au.com.clickecommerce.batterytester'
     compileSdk 36
     defaultConfig {
-        applicationId 'au.com.clickecommerce.batterytester'
-        minSdk 26
+        applicationId 'au.com.clickecommerce.batterytester.wear'
+        minSdk 30
         targetSdk 36
-        versionCode 5
-        versionName '1.4'
+        versionCode 1
+        versionName '1.0'
+    }
+    flavorDimensions 'device'
+    productFlavors {
+        wear {
+            dimension 'device'
+        }
+        phone {
+            dimension 'device'
+            applicationId 'au.com.clickecommerce.batterytester.monitor'
+            versionCode 6
+            versionName '1.5'
+        }
+    }
+    buildFeatures {
+        buildConfig true
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
